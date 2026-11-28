@@ -8,10 +8,17 @@
   html,body{margin:0;height:100%;background:#1b1410;overflow:hidden;touch-action:none;user-select:none;-webkit-user-select:none}
   body{display:flex;align-items:center;justify-content:center}
   canvas{display:block;border-radius:8px;box-shadow:0 12px 40px rgba(0,0,0,.55);cursor:pointer}
+  #rot{display:none;position:fixed;inset:0;z-index:5;background:rgba(27,20,16,.94);color:#fff;flex-direction:column;align-items:center;justify-content:center;gap:22px;
+       font:900 20px "Trebuchet MS",system-ui,sans-serif;text-align:center;padding:24px}
+  #rot .ph{width:54px;height:92px;border:5px solid #ffd21f;border-radius:12px;animation:spin 2s ease-in-out infinite}
+  #rot small{font-weight:600;font-size:15px;color:#ffd27a}
+  @keyframes spin{0%,20%{transform:rotate(0)}60%,100%{transform:rotate(-90deg)}}
+  @media (orientation:portrait) and (pointer:coarse){#rot{display:flex}}
 </style>
 </head>
 <body>
 <canvas id="c" aria-label="Game Farm Parkour Adventure"></canvas>
+<div id="rot" role="alert"><div class="ph"></div><div>Putar HP ke posisi mendatar</div><small>Farm Parkour Adventure dimainkan dalam mode landscape</small></div>
 <script>
 'use strict';
 /* =========================================================
@@ -685,8 +692,8 @@ function drawBar(b) {
 function drawSign(d) {
   const gy = d.y;
   ctx.fillStyle = '#7a4f2a'; ctx.fillRect(d.x + 60, gy - 70, 8, 70);
-  ctx.font = '900 13px "Trebuchet MS", system-ui, sans-serif'; const tw = ctx.measureText(d.text).width + 20;
-  ctx.fillStyle = '#c48b4f'; rr(d.x + 64 - tw / 2, gy - 100, tw, 34, 5); ctx.fill(); ctx.strokeStyle = '#6d4520'; ctx.lineWidth = 3; ctx.stroke();
+  ctx.font = '900 15px "Trebuchet MS", system-ui, sans-serif'; const tw = ctx.measureText(d.text).width + 22;
+  ctx.fillStyle = '#c48b4f'; rr(d.x + 64 - tw / 2, gy - 102, tw, 38, 6); ctx.fill(); ctx.strokeStyle = '#6d4520'; ctx.lineWidth = 3; ctx.stroke();
   ctx.fillStyle = '#3a220f'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(d.text, d.x + 64, gy - 83);
 }
 function drawPickup(p) {
@@ -783,7 +790,7 @@ function drawPlayer() {
   if (P.inv > 0 && state === 'play' && Math.floor(t * 18) % 2 === 0) return;
   const cx = P.x + P.w / 2, fy = P.y + P.h;
   ctx.save();
-  if (state === 'play' || state === 'pause') { ctx.beginPath(); ctx.rect(camX - 50, camY - 400, W + 100, G + 34 - camY + 400); ctx.clip(); }
+  if (state === 'play' || state === 'pause' || state === 'guide') { ctx.beginPath(); ctx.rect(camX - 50, camY - 400, W + 100, G + 34 - camY + 400); ctx.clip(); }
   if (P.dead) {
     ctx.translate(cx, P.y + 30); ctx.rotate(P.flip); renderPose(0, 2, { lean: .2, legs: [[.6, 0], [-.3, -.4]], arms: [[2.2, 2.6], [1.6, 2.2]] });
   } else if (P.swing) {
@@ -811,25 +818,65 @@ function drawPlayer() {
 }
 
 /* ---------- HUD & layar ---------- */
-const pauseBtn = { x: W - 52, y: 56, w: 40, h: 36 }, muteBtn = { x: W - 100, y: 56, w: 40, h: 36 };
+// Target sentuh min. ~44pt di HP (skala kanvas ±0.72): tombol atas 54x50, pad bulat r=64 (≈90px)
+const pauseBtn = { x: W - 66, y: 50, w: 54, h: 50 }, muteBtn = { x: W - 128, y: 50, w: 54, h: 50 };
 const inBtn = (x, y, b) => x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h;
+const padJump = { x: W - 108, y: H - 82, r: 64 }, padSlide = { x: 108, y: H - 82, r: 64 };
+let uiBtns = [], jumpFlash = 0, guideFrom = 'menu', guideTab = 0;
 function heart(x, y, s, fill) {
   ctx.fillStyle = fill ? '#ff3b4a' : 'rgba(0,0,0,.35)'; ctx.strokeStyle = '#2a1a0e'; ctx.lineWidth = 2.5;
   ctx.beginPath(); ctx.moveTo(x, y + s * .35); ctx.bezierCurveTo(x, y, x - s * .6, y, x - s * .6, y + s * .35); ctx.bezierCurveTo(x - s * .6, y + s * .65, x, y + s * .8, x, y + s);
   ctx.bezierCurveTo(x, y + s * .8, x + s * .6, y + s * .65, x + s * .6, y + s * .35); ctx.bezierCurveTo(x + s * .6, y, x, y, x, y + s * .35); ctx.fill(); ctx.stroke();
 }
+// tombol pil (menu, jeda, game over) — dicatat untuk hit-test sentuh/klik
+function uiButton(cx, cy, w, h, label, act, style = 'primary', size = 24) {
+  const x = cx - w / 2, y = cy - h / 2, r = h / 2;
+  ctx.fillStyle = 'rgba(0,0,0,.3)'; rr(x, y + 5, w, h, r); ctx.fill();
+  ctx.fillStyle = style === 'primary' ? '#ffd21f' : 'rgba(30,18,8,.78)'; rr(x, y, w, h, r); ctx.fill();
+  ctx.strokeStyle = style === 'primary' ? '#5a2a0a' : '#ffd27a'; ctx.lineWidth = 3; ctx.stroke();
+  txt(label, cx, cy + 1, size, style === 'primary' ? '#3a1d05' : '#fff', 'center', null);
+  uiBtns.push({ x, y, w, h, act });
+}
+// label kontekstual: tombol memberi tahu gerakan apa yang tersedia saat ini
+function padLabels() {
+  let j = 'LOMPAT', jHot = false, s = 'SLIDE', sHot = false;
+  if (P.wall && !P.wallFlip) { j = 'WALL FLIP'; jHot = true; }
+  else if (P.swing) { j = 'LEPAS'; jHot = true; }
+  else if (P.slide && P.onGround) { j = 'KONG'; jHot = true; }
+  else if (!P.onGround && !P.wall && P.airJumps > 0) j = 'FLIP';
+  if (!P.onGround && !P.wall && !P.swing) {
+    s = 'DIVE';
+    if (P.vy > 200 && P.y + P.h - P.airBot > 40) { s = 'ROLL'; sHot = true; }
+  }
+  return { j, jHot, s, sHot };
+}
+function drawPad(p, up, label, pressed, hot, col) {
+  const r = p.r * (pressed ? .92 : 1);
+  ctx.save(); ctx.translate(p.x, p.y);
+  if (hot) { ctx.strokeStyle = `rgba(255,123,213,${.55 + .4 * Math.sin(t * 10)})`; ctx.lineWidth = 6; ctx.beginPath(); ctx.arc(0, 0, r + 9, 0, 7); ctx.stroke(); }
+  ctx.fillStyle = pressed ? col : 'rgba(30,18,8,.36)'; ctx.beginPath(); ctx.arc(0, 0, r, 0, 7); ctx.fill();
+  ctx.strokeStyle = pressed ? '#ffffff' : 'rgba(255,255,255,.8)'; ctx.lineWidth = 4; ctx.stroke();
+  ctx.strokeStyle = 'rgba(255,255,255,.2)'; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(0, 0, r - 11, 0, 7); ctx.stroke();
+  ctx.fillStyle = '#ffffff'; ctx.strokeStyle = 'rgba(0,0,0,.35)'; ctx.lineWidth = 3; ctx.lineJoin = 'round'; ctx.beginPath();
+  if (up) { ctx.moveTo(-21, 2); ctx.lineTo(21, 2); ctx.lineTo(0, -28); } else { ctx.moveTo(-21, -26); ctx.lineTo(21, -26); ctx.lineTo(0, 4); }
+  ctx.closePath(); ctx.stroke(); ctx.fill();
+  txt(label, 0, 28, label.length > 6 ? 15 : 18, hot ? '#ffd1f0' : '#ffffff', 'center', 'rgba(0,0,0,.6)', 4);
+  ctx.restore();
+}
 function drawHUD() {
   ctx.fillStyle = 'rgba(30,18,8,.55)'; rr(12, 10, 250, 72, 12); ctx.fill();
-  txt('SKOR', 26, 28, 13, '#ffd27a', 'left', null); txt(score().toLocaleString('id-ID'), 26, 54, 30, '#fff', 'left', '#2a1a0e', 5);
-  txt(meters() + ' m', 248, 28, 15, '#bfe8ff', 'right', null);
-  ctx.fillStyle = '#fff7e6'; ctx.beginPath(); ctx.ellipse(196, 56, 7, 9, 0, 0, 7); ctx.fill(); txt('×' + eggs, 248, 56, 16, '#fff', 'right', null);
-  for (let i = 0; i < Math.max(3, lives); i++) heart(W - 28 - i * 34, 16, 26, i < lives);
-  // tombol
-  ctx.fillStyle = 'rgba(30,18,8,.5)'; rr(pauseBtn.x, pauseBtn.y, pauseBtn.w, pauseBtn.h, 8); ctx.fill(); rr(muteBtn.x, muteBtn.y, muteBtn.w, muteBtn.h, 8); ctx.fill();
-  ctx.fillStyle = '#fff'; ctx.fillRect(pauseBtn.x + 13, pauseBtn.y + 10, 5, 16); ctx.fillRect(pauseBtn.x + 23, pauseBtn.y + 10, 5, 16);
-  ctx.beginPath(); ctx.moveTo(muteBtn.x + 10, muteBtn.y + 14); ctx.lineTo(muteBtn.x + 16, muteBtn.y + 14); ctx.lineTo(muteBtn.x + 23, muteBtn.y + 8); ctx.lineTo(muteBtn.x + 23, muteBtn.y + 28); ctx.lineTo(muteBtn.x + 16, muteBtn.y + 22); ctx.lineTo(muteBtn.x + 10, muteBtn.y + 22); ctx.fill();
-  if (muted) { ctx.strokeStyle = '#ff5a5a'; ctx.lineWidth = 3; ctx.beginPath(); ctx.moveTo(muteBtn.x + 26, muteBtn.y + 12); ctx.lineTo(muteBtn.x + 34, muteBtn.y + 24); ctx.moveTo(muteBtn.x + 34, muteBtn.y + 12); ctx.lineTo(muteBtn.x + 26, muteBtn.y + 24); ctx.stroke(); }
-  else { ctx.strokeStyle = '#fff'; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(muteBtn.x + 24, muteBtn.y + 18, 7, -.9, .9); ctx.stroke(); }
+  txt('SKOR', 26, 28, 14, '#ffd27a', 'left', null); txt(score().toLocaleString('id-ID'), 26, 55, 30, '#fff', 'left', '#2a1a0e', 5);
+  txt(meters() + ' m', 248, 28, 16, '#bfe8ff', 'right', null);
+  ctx.fillStyle = '#fff7e6'; ctx.beginPath(); ctx.ellipse(208, 56, 7, 9, 0, 0, 7); ctx.fill(); txt('×' + eggs, 248, 56, 17, '#fff', 'right', null);
+  for (let i = 0; i < Math.max(3, lives); i++) heart(W - 28 - i * 34, 12, 26, i < lives);
+  // tombol jeda & suara (target sentuh besar)
+  for (const b of [pauseBtn, muteBtn]) { ctx.fillStyle = 'rgba(30,18,8,.55)'; rr(b.x, b.y, b.w, b.h, 12); ctx.fill(); ctx.strokeStyle = 'rgba(255,255,255,.35)'; ctx.lineWidth = 2; ctx.stroke(); }
+  const pcx = pauseBtn.x + pauseBtn.w / 2, pcy = pauseBtn.y + pauseBtn.h / 2;
+  ctx.fillStyle = '#fff'; rr(pcx - 10, pcy - 11, 7, 22, 2); ctx.fill(); rr(pcx + 3, pcy - 11, 7, 22, 2); ctx.fill();
+  const mx = muteBtn.x + muteBtn.w / 2 - 6, my = muteBtn.y + muteBtn.h / 2;
+  ctx.beginPath(); ctx.moveTo(mx - 10, my - 5); ctx.lineTo(mx - 4, my - 5); ctx.lineTo(mx + 4, my - 12); ctx.lineTo(mx + 4, my + 12); ctx.lineTo(mx - 4, my + 5); ctx.lineTo(mx - 10, my + 5); ctx.fill();
+  if (muted) { ctx.strokeStyle = '#ff5a5a'; ctx.lineWidth = 3; ctx.beginPath(); ctx.moveTo(mx + 9, my - 6); ctx.lineTo(mx + 19, my + 6); ctx.moveTo(mx + 19, my - 6); ctx.lineTo(mx + 9, my + 6); ctx.stroke(); }
+  else { ctx.strokeStyle = '#fff'; ctx.lineWidth = 2.5; ctx.beginPath(); ctx.arc(mx + 5, my, 9, -.9, .9); ctx.stroke(); }
   // combo
   if (combo > 0) {
     const pulse = 1 + Math.max(0, comboT - 4.2) * .6;
@@ -846,7 +893,7 @@ function drawHUD() {
     txt('!', W - 14, G - 30 - camY + 6, 26, '#fff', 'center', null);
   }
   // Combo Parkour
-  if (chainPop) {
+  if (chainPop && state === 'play') {
     const a = clamp(chainPop.t * 2, 0, 1), sc = 1 + Math.max(0, chainPop.t - 1.5) * 1.2;
     ctx.globalAlpha = a; ctx.fillStyle = 'rgba(60,10,60,.65)'; rr(W / 2 - 220, 232, 440, 76, 16); ctx.fill();
     ctx.strokeStyle = '#ff7bd5'; ctx.lineWidth = 3; ctx.stroke();
@@ -856,51 +903,78 @@ function drawHUD() {
     ctx.globalAlpha = 1;
   }
   // banner zona
-  if (banner) {
+  if (banner && state === 'play') {
     const zz = ZONES[banner.z % 4], a = clamp(Math.min(banner.t, 3.2 - banner.t) * 3, 0, 1), loop = Math.floor(banner.z / 4);
     ctx.globalAlpha = a; ctx.fillStyle = 'rgba(30,18,8,.6)'; rr(W / 2 - 230, 120, 460, 92, 16); ctx.fill();
     txt('ZONA ' + (banner.z + 1) + (loop % 2 ? ' • MALAM PANEN' : loop ? ' • PANEN II' : ''), W / 2, 142, 15, '#ffd27a', 'center', null);
     txt(zz.name, W / 2, 172, 34, '#fff', 'center'); txt(zz.sub, W / 2, 200, 15, '#bfe8ff', 'center', null);
     ctx.globalAlpha = 1;
   }
-  if (hintT > 0 && isTouch) {
-    ctx.globalAlpha = clamp(hintT, 0, 1) * .85;
-    ctx.fillStyle = 'rgba(30,18,8,.55)'; rr(16, H - 70, 200, 54, 12); ctx.fill(); rr(W - 216, H - 70, 200, 54, 12); ctx.fill();
-    txt('▼ TAHAN = SLIDE', 116, H - 43, 17, '#fff', 'center', null); txt('TAP = LOMPAT ▲', W - 116, H - 43, 17, '#fff', 'center', null);
-    ctx.globalAlpha = 1;
+  // tombol sentuh bulat
+  if (isTouch && state === 'play') {
+    const L = padLabels();
+    drawPad(padSlide, false, L.s, input.down, L.sHot, 'rgba(63,111,181,.85)');
+    drawPad(padJump, true, L.j, jumpFlash > 0 || [...ptrs.values()].includes('jump'), L.jHot, 'rgba(232,164,0,.85)');
   }
 }
-function card(y, h) { ctx.fillStyle = 'rgba(30,18,8,.78)'; rr(W / 2 - 290, y, 580, h, 22); ctx.fill(); ctx.strokeStyle = '#ffd27a'; ctx.lineWidth = 3; ctx.stroke(); }
+function card(y, h) { ctx.fillStyle = 'rgba(30,18,8,.82)'; rr(W / 2 - 290, y, 580, h, 22); ctx.fill(); ctx.strokeStyle = '#ffd27a'; ctx.lineWidth = 3; ctx.stroke(); }
 function drawMenu() {
-  txt('FARM PARKOUR', W / 2, 74, 60, '#ffe14d', 'center', '#5a2a0a', 10);
-  txt('A D V E N T U R E', W / 2, 122, 26, '#ff5a4a', 'center', '#2a1a0e', 6);
-  ctx.fillStyle = 'rgba(30,18,8,.8)'; rr(W / 2 - 400, 148, 800, 262, 20); ctx.fill(); ctx.strokeStyle = '#ffd27a'; ctx.lineWidth = 3; ctx.stroke();
-  txt('▲ LOMPAT: SPASI / ↑ / W / tap kanan      ▼ SLIDE: ↓ / S / tahan kiri', W / 2, 170, 16, '#bfe8ff', 'center', null);
-  const moves = [
-    ['FLIP', 'lompat lagi di udara'], ['SPEED VAULT', 'lompat dekat rintangan'], ['KONG VAULT', 'slide ▼ lalu lompat ▲'],
-    ['WALL RUN', 'lompat ke dinding'], ['WALL FLIP', 'lompat saat wall run'], ['BAR SWING', 'sentuh palang bambu'],
-    ['ROLL', 'tahan ▼ saat mendarat tinggi'], ['PRECISION', 'mendarat di atas rintangan'], ['DIVE STOMP', '▼ di udara + injak musuh'],
-  ];
-  moves.forEach((m, i) => { const c = i % 3, r = Math.floor(i / 3), x = W / 2 - 380 + c * 262, y = 200 + r * 38;
-    txt(m[0], x, y, 16, '#ffd27a', 'left', null); txt(m[1], x, y + 17, 13, '#fff', 'left', null); });
-  txt('COMBO PARKOUR (bonus berantai)', W / 2, 316, 15, '#ff7bd5', 'center', null);
-  CHAINS.concat([{ name: 'FARM NINJA', how: '5 trik berbeda' }]).forEach((c, i) => { const col = i % 3, r = Math.floor(i / 3), x = W / 2 - 380 + col * 262, y = 340 + r * 22;
-    txt(c.name, x, y, 13, '#fff', 'left', null); ctx.font = '900 13px "Trebuchet MS", system-ui, sans-serif'; txt(c.how, x + ctx.measureText(c.name).width + 8, y, 12, '#bfe8ff', 'left', null); });
-  txt('Trik beruntun = COMBO ×8 • Kumpulkan telur, hindari lumpur!', W / 2, 392, 13, '#ffd27a', 'center', null);
-  if (Math.floor(t * 2) % 2 === 0) txt('TEKAN SPASI / TAP UNTUK MULAI', W / 2, 462, 26, '#fff', 'center', '#5a2a0a', 6);
-  txt('Rekor: ' + best.toLocaleString('id-ID') + '   •   P = Jeda   •   M = Suara', W / 2, 505, 15, '#ffd27a', 'center', '#2a1a0e', 4);
+  txt('FARM PARKOUR', W / 2, 92, 72, '#ffe14d', 'center', '#5a2a0a', 12);
+  txt('A D V E N T U R E', W / 2, 150, 30, '#ff5a4a', 'center', '#2a1a0e', 7);
+  uiButton(W / 2, 258, 300, 78, '▶  MAIN', startFromUI, 'primary', 36);
+  uiButton(W / 2, 348, 250, 58, 'CARA MAIN', openGuide, 'secondary', 24);
+  txt('Rekor: ' + best.toLocaleString('id-ID'), W / 2, 410, 22, '#ffd27a', 'center', '#2a1a0e', 5);
+  txt(isTouch ? 'Tombol kiri = SLIDE   •   Tombol kanan = LOMPAT' : 'SPASI = mulai   •   H = cara main   •   P = jeda   •   M = suara',
+      W / 2, 505, 18, '#fff', 'center', '#2a1a0e', 5);
+}
+const GUIDE_MOVES = [
+  ['FLIP', 'lompat lagi di udara'], ['SPEED VAULT', 'lompat dekat rintangan'], ['KONG VAULT', 'slide ▼ lalu lompat ▲'],
+  ['WALL RUN', 'lompat ke dinding'], ['WALL FLIP', 'lompat saat wall run'], ['BAR SWING', 'sentuh palang bambu'],
+  ['ROLL', 'tahan ▼ saat mendarat'], ['PRECISION', 'mendarat di atas rintangan'], ['DIVE STOMP', '▼ di udara, injak musuh'],
+];
+function openGuide() { guideFrom = state; state = 'guide'; }
+function closeGuide() { state = guideFrom; }
+function drawGuide() {
+  ctx.fillStyle = 'rgba(0,0,0,.4)'; ctx.fillRect(0, 0, W, H);
+  ctx.fillStyle = 'rgba(30,18,8,.94)'; rr(36, 20, W - 72, H - 40, 22); ctx.fill(); ctx.strokeStyle = '#ffd27a'; ctx.lineWidth = 3; ctx.stroke();
+  uiButton(W / 2 - 130, 64, 240, 50, 'GERAKAN', () => { guideTab = 0; }, guideTab === 0 ? 'primary' : 'secondary', 22);
+  uiButton(W / 2 + 130, 64, 240, 50, 'COMBO PARKOUR', () => { guideTab = 1; }, guideTab === 1 ? 'primary' : 'secondary', 22);
+  if (guideTab === 0) {
+    txt(isTouch ? '▲ tombol kanan = LOMPAT      ▼ tombol kiri = SLIDE' : '▲ SPASI / ↑ / W = LOMPAT      ▼ ↓ / S = SLIDE', W / 2, 118, 19, '#bfe8ff', 'center', null);
+    GUIDE_MOVES.forEach((m, i) => { const c = i % 3, r = Math.floor(i / 3), x = 78 + c * 280, y = 162 + r * 82;
+      txt(m[0], x, y, 23, '#ffd27a', 'left', null); txt(m[1], x, y + 28, 18, '#fff', 'left', null); });
+    txt('Trik beruntun menaikkan COMBO sampai ×8', W / 2, 418, 17, '#ff7bd5', 'center', null);
+  } else {
+    txt('Rangkai trik sesuai urutan untuk bonus besar', W / 2, 118, 19, '#bfe8ff', 'center', null);
+    CHAINS.concat([{ name: 'FARM NINJA', how: '5 trik berbeda dalam satu combo', bonus: 800 }]).forEach((c, i) => {
+      const col = i % 2, r = Math.floor(i / 2), x = 90 + col * 410, y = 160 + r * 84;
+      txt(c.name, x, y, 24, '#ff7bd5', 'left', null); txt(c.how, x, y + 27, 18, '#fff', 'left', null); txt('+' + c.bonus + ' × combo', x, y + 50, 15, '#ffd27a', 'left', null);
+    });
+  }
+  uiButton(W / 2, H - 66, 230, 56, '✕  KEMBALI', closeGuide, 'secondary', 22);
 }
 function drawOver() {
   ctx.fillStyle = 'rgba(0,0,0,.35)'; ctx.fillRect(0, 0, W, H);
-  card(90, 360);
-  txt('PANEN SELESAI!', W / 2, 135, 44, '#ffe14d', 'center', '#5a2a0a', 8);
+  card(48, 420);
+  txt('PANEN SELESAI!', W / 2, 96, 44, '#ffe14d', 'center', '#5a2a0a', 8);
   const z = ZONES[Math.max(0, zoneIdx) % 4].name;
   const rows = [['Skor', score().toLocaleString('id-ID')], ['Jarak', meters() + ' m  (' + z + ')'], ['Telur', eggs], ['Trik parkour', tricks], ['Combo parkour', chainsDone], ['Combo terbaik', maxCombo]];
-  rows.forEach((r, i) => { txt(r[0], W / 2 - 200, 182 + i * 31, 20, '#ffd27a', 'left', null); txt(String(r[1]), W / 2 + 200, 182 + i * 31, 20, '#fff', 'right', null); });
-  txt(newBest ? '★ REKOR BARU! ★' : 'Rekor: ' + best.toLocaleString('id-ID'), W / 2, 380, 22, newBest ? '#ff7bd5' : '#bfe8ff', 'center');
-  if (overT > .8 && Math.floor(t * 2) % 2 === 0) txt('SPASI / TAP UNTUK MAIN LAGI', W / 2, 420, 22, '#fff', 'center', '#5a2a0a', 5);
+  rows.forEach((r, i) => { txt(r[0], W / 2 - 220, 146 + i * 31, 21, '#ffd27a', 'left', null); txt(String(r[1]), W / 2 + 220, 146 + i * 31, 21, '#fff', 'right', null); });
+  txt(newBest ? '★ REKOR BARU! ★' : 'Rekor: ' + best.toLocaleString('id-ID'), W / 2, 342, 23, newBest ? '#ff7bd5' : '#bfe8ff', 'center');
+  if (overT > .8) {
+    uiButton(W / 2 - 120, 412, 230, 62, '▶  MAIN LAGI', startGame, 'primary', 26);
+    uiButton(W / 2 + 130, 412, 190, 62, 'MENU', toMenu, 'secondary', 22);
+  }
+}
+function drawPause() {
+  ctx.fillStyle = 'rgba(0,0,0,.5)'; ctx.fillRect(0, 0, W, H);
+  txt('JEDA', W / 2, 140, 66, '#fff', 'center', '#2a1a0e', 9);
+  uiButton(W / 2, 246, 290, 74, '▶  LANJUT', () => { state = 'play'; }, 'primary', 32);
+  uiButton(W / 2, 334, 250, 56, 'CARA MAIN', openGuide, 'secondary', 22);
+  uiButton(W / 2, 404, 250, 56, 'MENU UTAMA', toMenu, 'secondary', 22);
 }
 function draw() {
+  uiBtns = [];
   ctx.setTransform(scale * dpr, 0, 0, scale * dpr, 0, 0);
   const pl = getPal();
   drawBG(pl);
@@ -912,11 +986,11 @@ function draw() {
   ctx.strokeStyle = 'rgba(255,230,180,.18)'; ctx.lineWidth = 2; ctx.beginPath();
   for (let x = Math.floor(camX / 60) * 60; x < camX + W + 60; x += 60) { const y = G + 40 + Math.sin(t * 2 + x) * 3; ctx.moveTo(x, y); ctx.quadraticCurveTo(x + 15, y - 4, x + 30, y); }
   ctx.stroke();
-  if (state === 'menu') {
+  if (state === 'menu' || (state === 'guide' && guideFrom === 'menu')) {
     drawGround({ x: camX - 30, y: G, w: W + 60 }, pl);
     P.x = camX + 230; P.y = G - 60; P.h = 60; P.onGround = true; P.slide = false; P.wall = null; P.flipping = false; P.dead = false; P.swing = null; P.kong = false; P.rollT = 0;
     drawPlayer();
-    ctx.restore(); drawMenu(); return;
+    ctx.restore(); if (state === 'menu') drawMenu(); else drawGuide(); return;
   }
   for (const s of solids) if (s.kind === 'ground') drawGround(s, pl);
   for (const d of decor) if (d.x > camX - 200 && d.x < camX + W + 50) drawSign(d);
@@ -936,17 +1010,30 @@ function draw() {
   ctx.restore();
   if (pl.night) { ctx.fillStyle = 'rgba(15,20,70,.22)'; ctx.fillRect(0, 0, W, H); }
   drawHUD();
-  if (state === 'pause') { ctx.fillStyle = 'rgba(0,0,0,.45)'; ctx.fillRect(0, 0, W, H); txt('JEDA', W / 2, H / 2 - 20, 60, '#fff', 'center', '#2a1a0e', 8); txt('Tekan P / tap untuk lanjut', W / 2, H / 2 + 30, 20, '#ffd27a', 'center', null); }
+  if (state === 'pause') drawPause();
   if (state === 'over') drawOver();
+  if (state === 'guide') drawGuide();
 }
 
 /* ---------- loop ---------- */
 function startGame() { reset(); state = 'play'; }
+function toMenu() { reset(); state = 'menu'; }
+function goFullscreen() { // layar penuh + kunci landscape di HP (diabaikan bila tidak didukung)
+  if (!isTouch) return;
+  try {
+    const el = document.documentElement, pr = el.requestFullscreen ? el.requestFullscreen({ navigationUI: 'hide' }) : null;
+    if (pr && pr.then) pr.then(() => { try { screen.orientation.lock('landscape').catch(() => {}); } catch (e) {} }).catch(() => {});
+  } catch (e) {}
+}
+function startFromUI() { startGame(); goFullscreen(); }
+const isPortrait = () => isTouch && innerHeight > innerWidth;
 let last = performance.now();
 function frame(now) {
   const dt = Math.min(.033, (now - last) / 1000); last = now; t += dt;
+  jumpFlash = Math.max(0, jumpFlash - dt);
+  if (state === 'play' && isPortrait()) state = 'pause';
   if (state === 'play') update(dt);
-  else if (state === 'menu') { camX += 200 * dt; P.runPh += dt * 16; }
+  else if (state === 'menu' || (state === 'guide' && guideFrom === 'menu')) { camX += 200 * dt; P.runPh += dt * 16; }
   else if (state === 'over') {
     overT += dt; stepFX(dt);
     if (P.y < camY + H + 200) { P.vy += GRAV * dt; P.y += P.vy * dt; P.x += 120 * dt; P.flip += dt * 6; }
@@ -956,16 +1043,23 @@ function frame(now) {
 
 /* ---------- input ---------- */
 const JUMP = ['Space', 'ArrowUp', 'KeyW'], DOWN = ['ArrowDown', 'KeyS'];
-let isTouch = false;
+let isTouch = (() => { try { return matchMedia('(pointer: coarse)').matches || 'ontouchstart' in window; } catch (e) { return false; } })();
+const buzz = ms => { try { if (navigator.vibrate) navigator.vibrate(ms); } catch (e) {} };
 addEventListener('keydown', e => {
   if (JUMP.includes(e.code) || DOWN.includes(e.code)) e.preventDefault();
   audio(); if (e.repeat) return;
-  if (state === 'menu') { if (JUMP.includes(e.code) || e.code === 'Enter') startGame(); return; }
-  if (state === 'over') { if ((JUMP.includes(e.code) || e.code === 'Enter') && overT > .8) startGame(); return; }
+  if (state === 'guide') {
+    if (['Escape', 'KeyH', 'Enter', 'Space', 'Backspace'].includes(e.code)) closeGuide();
+    if (e.code === 'ArrowLeft' || e.code === 'ArrowRight') guideTab = 1 - guideTab;
+    return;
+  }
+  if (state === 'menu') { if (JUMP.includes(e.code) || e.code === 'Enter') startGame(); else if (e.code === 'KeyH') openGuide(); return; }
+  if (state === 'over') { if ((JUMP.includes(e.code) || e.code === 'Enter') && overT > .8) startGame(); else if (e.code === 'Escape') toMenu(); return; }
   if (e.code === 'KeyP' || e.code === 'Escape') { state = state === 'pause' ? 'play' : 'pause'; return; }
   if (e.code === 'KeyM') { muted = !muted; return; }
+  if (state === 'pause') { if (e.code === 'KeyH') openGuide(); return; }
   if (state !== 'play') return;
-  if (JUMP.includes(e.code)) input.jumpBuf = .14;
+  if (JUMP.includes(e.code)) { input.jumpBuf = .14; jumpFlash = .15; }
   if (DOWN.includes(e.code)) input.down = true;
 });
 addEventListener('keyup', e => { if (DOWN.includes(e.code)) input.down = false; });
@@ -973,15 +1067,18 @@ const ptrs = new Map();
 cvs.addEventListener('pointerdown', e => {
   e.preventDefault(); audio(); if (e.pointerType !== 'mouse') isTouch = true;
   const r = cvs.getBoundingClientRect(), x = (e.clientX - r.left) / r.width * W, y = (e.clientY - r.top) / r.height * H;
+  const hit = uiBtns.find(b => inBtn(x, y, b));
+  if (hit) { buzz(8); hit.act(); return; }
   if (state === 'play' || state === 'pause') {
     if (inBtn(x, y, pauseBtn)) { state = state === 'pause' ? 'play' : 'pause'; return; }
     if (inBtn(x, y, muteBtn)) { muted = !muted; return; }
   }
-  if (state === 'menu') { startGame(); return; }
+  if (state === 'menu') { startFromUI(); return; }
   if (state === 'over') { if (overT > .8) startGame(); return; }
-  if (state === 'pause') { state = 'play'; return; }
-  if (x < W * .4) { input.down = true; ptrs.set(e.pointerId, 'down'); }
-  else { input.jumpBuf = .14; ptrs.set(e.pointerId, 'jump'); }
+  if (state !== 'play') return;
+  // zona sentuh lebar (kiri 40% = slide, kanan = lompat) supaya meleset sedikit tetap terbaca
+  if (x < W * .4) { input.down = true; ptrs.set(e.pointerId, 'down'); buzz(10); }
+  else { input.jumpBuf = .14; jumpFlash = .15; ptrs.set(e.pointerId, 'jump'); buzz(10); }
   try { cvs.setPointerCapture(e.pointerId); } catch (err) {}
 });
 function ptrUp(e) {
